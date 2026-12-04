@@ -16,11 +16,8 @@ compile_commands.json
 .tmp_versions/
 libs/
 obj/
-
-CLAUDE.md
 .ddk-version
 .vscode/settings.json
-check_symbol
 ksu_uapi.h
 .clangd
 out
