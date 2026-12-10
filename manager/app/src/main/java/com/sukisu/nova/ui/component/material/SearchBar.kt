@@ -15,6 +15,9 @@ import android.graphics.drawable.Drawable
 import android.graphics.drawable.LayerDrawable
 import android.view.Gravity
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -260,8 +263,12 @@ fun SearchAppBar(
         windowInsets = { SearchBarDefaults.fullScreenWindowInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal) },
         content = {
             // The dialog window paints the app background itself, so the expanded bar is a page of
-            // its own instead of a see-through sheet over the list behind it.
-            SearchPageBackground(base = MaterialTheme.colorScheme.surfaceContainerLow)
+            // its own instead of a see-through sheet over the list behind it. Fade the whole window
+            // so the page arrives over the list instead of replacing it in a single frame.
+            SearchPageBackground(
+                base = MaterialTheme.colorScheme.surfaceContainerLow,
+                visible = searchBarState.targetValue == SearchBarValue.Expanded,
+            )
             WindowNavigationEventBridge()
             val bottomPadding = SearchBarDefaults.fullScreenWindowInsets.asPaddingValues().calculateBottomPadding()
             Box(modifier = Modifier.fillMaxSize()) {
@@ -295,8 +302,9 @@ fun SearchAppBar(
  * container colour when no wallpaper is set.
  */
 @Composable
-private fun SearchPageBackground(base: Color) {
+private fun SearchPageBackground(base: Color, visible: Boolean) {
     val view = LocalView.current
+    val window = remember(view) { (view.parent as? DialogWindowProvider)?.window }
     val path = LocalBackgroundImagePath.current
     val dynamicWallpaper = LocalDynamicWallpaperActive.current
     val frame by LocalDynamicWallpaperFrame.current
@@ -320,11 +328,23 @@ private fun SearchPageBackground(base: Color) {
     val drawable = remember(wallpaper, scrim, base, veilAlpha) {
         pageBackgroundDrawable(view.resources, wallpaper, scrim, base, veilAlpha)
     }
-    LaunchedEffect(drawable) {
-        val window = (view.parent as? DialogWindowProvider)?.window ?: return@LaunchedEffect
+    LaunchedEffect(window, drawable) {
+        window ?: return@LaunchedEffect
         // The wallpaper already carries the app scrim, so the dialog must not dim it again.
         window.setDimAmount(0f)
         window.setBackgroundDrawable(drawable)
+    }
+    // Fading the decor fades the window background with it, which is what makes the page arrive as
+    // one piece. Animating the Compose content alone would leave the wallpaper popping in.
+    val pageAlpha = remember { Animatable(0f) }
+    LaunchedEffect(visible, window) {
+        window ?: return@LaunchedEffect
+        pageAlpha.animateTo(
+            targetValue = if (visible) 1f else 0f,
+            animationSpec = tween(durationMillis = 400, easing = LinearEasing),
+        ) {
+            window.decorView.alpha = value
+        }
     }
 }
 
