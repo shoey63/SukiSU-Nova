@@ -9,9 +9,9 @@
 #include <linux/slab.h>
 #include <linux/uaccess.h>
 
+#include "include/uapi/supercall.h"
 #include "policy/allowlist.h"
 #include "policy/uid_policy.h"
-#include "uapi/supercall.h"
 
 DEFINE_MUTEX(ksu_uid_policy_mutex);
 static atomic64_t policy_generation = ATOMIC64_INIT(1);
@@ -142,6 +142,7 @@ int ksu_uid_policy_get_event_fd(void __user *arg)
 {
     struct ksu_get_uid_policy_event_fd_cmd cmd;
     struct uid_policy_reader *reader;
+    struct file *file;
     int fd;
 
     if (copy_from_user(&cmd, arg, sizeof(cmd)))
@@ -155,8 +156,18 @@ int ksu_uid_policy_get_event_fd(void __user *arg)
     mutex_init(&reader->read_mutex);
     atomic64_set(&reader->generation, cmd.generation);
 
-    fd = anon_inode_getfd("[ksu_uid_policy]", &uid_policy_fops, reader, O_RDONLY | O_CLOEXEC);
-    if (fd < 0)
+    file = anon_inode_getfile("[ksu_uid_policy]", &uid_policy_fops, reader,
+                              O_RDONLY | O_CLOEXEC);
+    if (IS_ERR(file)) {
         kfree(reader);
+        return PTR_ERR(file);
+    }
+
+    fd = get_unused_fd_flags(O_CLOEXEC);
+    if (fd < 0) {
+        fput(file);
+        return fd;
+    }
+    fd_install(fd, file);
     return fd;
 }
