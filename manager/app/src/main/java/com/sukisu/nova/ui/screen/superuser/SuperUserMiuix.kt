@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -121,11 +122,13 @@ import top.yukonga.miuix.kmp.glass.GlassIconButton
 import top.yukonga.miuix.kmp.glass.GlassPopupItem
 import top.yukonga.miuix.kmp.glass.glassSearchBarTransition
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
+import top.yukonga.miuix.kmp.icon.symbol.Next
 import top.yukonga.miuix.kmp.icon.symbol.MoreCircle
 import top.yukonga.miuix.kmp.icon.symbol.Notes
 import top.yukonga.miuix.kmp.icon.symbol.Sort1
 import top.yukonga.miuix.kmp.overlay.OverlayListPopup
+import top.yukonga.miuix.kmp.symbol.SymbolWeights
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
@@ -723,12 +726,17 @@ private fun GroupItem(
             val layoutDirection = LocalLayoutDirection.current
             Image(
                 modifier = Modifier
+                    .padding(start = 8.dp)
+                    .size(width = 10.dp, height = 16.dp)
+                    .wrapContentSize(unbounded = true)
+                    .size(width = 12.dp, height = 32.dp)
                     .graphicsLayer {
                         if (layoutDirection == LayoutDirection.Rtl) scaleX = -1f
-                    }
-                    .padding(start = 8.dp)
-                    .size(width = 10.dp, height = 16.dp),
-                imageVector = MiuixIcons.Symbol.ChevronForward.toImageVector(),
+                    },
+                painter = rememberSymbolPainter(
+                    MiuixIcons.Symbol.Next,
+                    weight = SymbolWeights.Light,
+                ),
                 contentDescription = null,
                 colorFilter = ColorFilter.tint(colorScheme.onSurfaceVariantActions),
             )
