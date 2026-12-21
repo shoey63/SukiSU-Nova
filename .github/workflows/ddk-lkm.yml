@@ -58,10 +58,11 @@ jobs:
       EXPECTED_HASH: ${{ inputs.expected_hash }}
       KSU_VERSION_CODE: ${{ inputs.version_code }}
       RELEASE_BUILD: ${{ inputs.release_build }}
-      # Artifacts travel through Codeberg; without a token they stay on /ci only.
-      CODEBERG_TOKEN: ${{ secrets.CODEBERG_TOKEN }}
-      CODEBERG_ARTIFACT_REPO: ${{ vars.CODEBERG_ARTIFACT_REPO || 'zako_nya/SukiSU-CI' }}
-      CODEBERG_ARTIFACT_TOKEN: ${{ secrets.CODEBERG_ARTIFACT_TOKEN || secrets.CODEBERG_TOKEN }}
+      # Artifacts travel through the project's own Forgejo releases; without a
+      # token they stay on /ci only.
+      CODEBERG_TOKEN: ${{ secrets.RELEASE_API_TOKEN || vars.RELEASE_API_TOKEN || secrets.GITHUB_TOKEN }}
+      CODEBERG_ARTIFACT_REPO: shirkneko/SukiSU
+      CODEBERG_ARTIFACT_TOKEN: ${{ secrets.RELEASE_API_TOKEN || vars.RELEASE_API_TOKEN || secrets.GITHUB_TOKEN }}
 
     steps:
       - name: Checkout
@@ -228,8 +229,8 @@ jobs:
           ci_artifact_put "x86_64-${KMI}-lkm" \
             "${GITHUB_WORKSPACE}/out/x86_64/${KMI}_kernelsu.ko"
 
-      # The job summary links straight at the Codeberg release ci_artifact_put
-      # wrote; nothing is copied back to Forgejo.
+      # The job summary links straight at the release ci_artifact_put
+      # wrote; nothing is copied back to the Actions artifact API.
 
       - name: Write the job summary
         run: |

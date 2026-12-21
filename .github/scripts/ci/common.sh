@@ -17,23 +17,22 @@ fi
 
 CI_REMOTE="${CI_REMOTE:-https://git.nya.shirkneko.top:20003}"
 CI_ARTIFACT_ROOT="${CI_ARTIFACT_ROOT:-/ci/runs/${GITHUB_RUN_ID:-local}}"
-# Codeberg carries artifacts between runners. /ci only exists on the host that
-# wrote the file, and the Forgejo artifact API is the slow endpoint, so every
-# artifact is also published as the asset of one release per run
-# (`run-<run_id>`): one zip per artifact, a download is a plain release URL,
-# and pruning a run is deleting its release.
+# The project's own Forgejo repository carries artifacts between runners. /ci
+# only exists on the host that wrote the file, and the Forgejo artifact API is
+# the slow endpoint, so every artifact is also published as the asset of one
+# release per run (`run-<run_id>`): one zip per artifact, a download is a plain
+# release URL, and pruning a run is deleting its release.
 #
-# The files live in their own repository (CODEBERG_ARTIFACT_REPO) so the
-# repository the manager reads only holds published builds. Releases are what
-# Codeberg expects binaries in -- branch commits were what got the CNB
-# repositories removed.
+# The files live in the same repository (CODEBERG_ARTIFACT_REPO defaults to
+# shirkneko/SukiSU) and are marked prerelease, so the manager's stable update
+# check (`releases/latest`) never picks them up. Set CODEBERG_ARTIFACT_REPO to
+# another repository to keep them out of the release list.
 CI_ARTIFACT_TAG_PREFIX="${CI_ARTIFACT_TAG_PREFIX:-run-}"
-# Codeberg asks projects that go past ~1.5 GiB of attachments to file a
-# resource request first, and an artifact release of a full build is ~120 MiB,
-# so only the newest few runs are kept.
+# An artifact release of a full build is ~120 MiB, so only the newest few runs
+# are kept.
 CI_ARTIFACT_KEEP_RUNS="${CI_ARTIFACT_KEEP_RUNS:-2}"
 
-# The Codeberg helpers live in codeberg.sh. Prefer the directory this file
+# The release API helpers live in codeberg.sh. Prefer the directory this file
 # lives in (BASH_SOURCE), then the workspace, so sourcing works from any cwd and
 # from a step script that was written to a temp path.
 CI_SCRIPTS_DIR=""
@@ -197,7 +196,7 @@ ci_artifact_remote_release() {
 
 # ci_artifact_remote_put NAME DIR
 #   Publishes DIR as `<name>.zip` on this run's release. A missing token or a
-#   Codeberg outage only warns: this host still has the /ci copy, and the
+#   release host outage only warns: this host still has the /ci copy, and the
 #   workflows fall back to the Forgejo artifact API.
 #
 #   One zip per artifact instead of a file per asset: a job uploads one request
@@ -206,7 +205,7 @@ ci_artifact_remote_release() {
 ci_artifact_remote_put() {
 	local name="$1" dir="$2" repo work zip id
 	if ! ci_artifact_remote_enabled; then
-		echo "artifact ${name}: no Codeberg token, keeping it on /ci only" >&2
+		echo "artifact ${name}: no release token, keeping it on /ci only" >&2
 		return 0
 	fi
 	repo="$(cb_artifact_repo)"
@@ -220,16 +219,16 @@ ci_artifact_remote_put() {
 		return 0
 	fi
 	if ! id="$(ci_artifact_remote_release)"; then
-		echo "artifact ${name}: no release for this run on Codeberg" >&2
+		echo "artifact ${name}: no release for this run on $(cb_web)" >&2
 		rm -rf "$work" 2>/dev/null || true
 		return 0
 	fi
 	if cb_release_drop_asset "$id" "${name}.zip" "$repo" &&
 		cb_release_upload "$id" "$zip" "$repo"; then
-		echo "artifact ${name} archived on Codeberg (${repo} $(ci_artifact_remote_tag)/${name}.zip)"
+		echo "artifact ${name} archived (${repo} $(ci_artifact_remote_tag)/${name}.zip)"
 		ci_artifact_remote_prune_once
 	else
-		echo "artifact ${name}: Codeberg upload failed, keeping the /ci copy only" >&2
+		echo "artifact ${name}: release upload failed, keeping the /ci copy only" >&2
 	fi
 	rm -rf "$work" 2>/dev/null || true
 	return 0
@@ -258,7 +257,7 @@ ci_artifact_remote_prune() {
 	[ -n "$ids" ] || return 0
 	drops="$(printf '%s\n' "$ids" | tail -n +$((keep + 1)) | grep -vx "$current")" || true
 	for id in $drops; do
-		echo "codeberg: pruning artifact release $(ci_artifact_remote_tag "$id") (keeping ${keep} runs)" >&2
+		echo "release: pruning artifact release $(ci_artifact_remote_tag "$id") (keeping ${keep} runs)" >&2
 		cb_release_delete "$(ci_artifact_remote_tag "$id")" "$repo" || true
 	done
 	return 0
@@ -402,7 +401,7 @@ ci_download_artifact() {
 			# ddk-min has no `unzip` either.
 			if python3 -m zipfile -e "$zip" "$dest" 2>/dev/null; then
 				rm -f "$zip"
-				echo "artifact ${name} downloaded from Codeberg (${tag}/${name}.zip)"
+				echo "artifact ${name} downloaded from release (${tag}/${name}.zip)"
 				return 0
 			fi
 			echo "artifact ${name}: ${zip} is not a readable archive" >&2
@@ -469,8 +468,8 @@ ci_download_all_artifacts() {
 
 # ci_summary_artifacts NAME...
 #   Job Summary: one row per artifact with its download URL. The artifact lives
-#   on this run's Codeberg release as `<name>.zip`, so a link resolves as soon
-#   as the producer published it; nothing is copied back to Forgejo.
+#   on this run's release as `<name>.zip`, so a link resolves as soon as the
+#   producer published it; nothing is copied back to the Actions artifact API.
 ci_summary_artifacts() {
 	local summary="${FORGEJO_STEP_SUMMARY:-${GITHUB_STEP_SUMMARY:-}}"
 	[ -n "$summary" ] || return 0
@@ -497,7 +496,7 @@ ci_summary_artifacts() {
 				echo "| \`${name}\` |"
 			done
 			echo
-			echo "> 本次运行的产物只归档在 \`/ci\` 上（没有 Codeberg token）。"
+			echo "> 本次运行的产物只归档在 \`/ci\` 上（没有发布 token）。"
 		fi
 	} >> "$summary"
 }

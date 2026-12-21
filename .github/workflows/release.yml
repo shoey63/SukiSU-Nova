@@ -55,7 +55,7 @@ jobs:
             build-ksuinit:assemble \
             build-ksud:assemble \
             manager:assemble \
-            assemble:publish-release
+            assemble:publish
 
   build-lkm:
     needs: [determine-version]
@@ -101,11 +101,12 @@ jobs:
     needs: [build-lkm, build-ksuinit, build-ksud, manager]
     runs-on: ubuntu-latest
     env:
-      # Artifacts travel through Codeberg; without a token they stay on /ci only.
-      CODEBERG_TOKEN: ${{ secrets.CODEBERG_TOKEN }}
-      CODEBERG_REPO: ${{ vars.CODEBERG_REPO || 'zako_nya/SukiSU' }}
-      CODEBERG_ARTIFACT_REPO: ${{ vars.CODEBERG_ARTIFACT_REPO || 'zako_nya/SukiSU-CI' }}
-      CODEBERG_ARTIFACT_TOKEN: ${{ secrets.CODEBERG_ARTIFACT_TOKEN || secrets.CODEBERG_TOKEN }}
+      # Artifacts travel through the project's own Forgejo releases; without a
+      # token they stay on /ci only.
+      CODEBERG_TOKEN: ${{ secrets.RELEASE_API_TOKEN || vars.RELEASE_API_TOKEN || secrets.GITHUB_TOKEN }}
+      CODEBERG_REPO: shirkneko/SukiSU
+      CODEBERG_ARTIFACT_REPO: shirkneko/SukiSU
+      CODEBERG_ARTIFACT_TOKEN: ${{ secrets.RELEASE_API_TOKEN || vars.RELEASE_API_TOKEN || secrets.GITHUB_TOKEN }}
     steps:
       - name: Checkout
         env:
@@ -174,25 +175,26 @@ jobs:
           test -n "$(ls -A "$out")"
           echo "release files collected in ${out}"
 
-      - name: Upload the release to Codeberg
+      - name: Upload the release to the Forgejo repository
         if: github.ref_type == 'tag'
         env:
-          CODEBERG_TOKEN: ${{ secrets.CODEBERG_TOKEN }}
-          CODEBERG_REPO: ${{ vars.CODEBERG_REPO || 'zako_nya/SukiSU' }}
+          CODEBERG_TOKEN: ${{ secrets.RELEASE_API_TOKEN || vars.RELEASE_API_TOKEN || secrets.GITHUB_TOKEN }}
+          CODEBERG_REPO: shirkneko/SukiSU
+          CODEBERG_WEB: https://git.nya.shirkneko.top:20003
           CODEBERG_TAG: ${{ github.ref_name }}
           CODEBERG_NAME: ${{ github.ref_name }}
           CODEBERG_ASSETS_DIR: release
           CODEBERG_BODY_FILE: release/notes.md
           CODEBERG_PRERELEASE: "false"
           # Reads the description written on the release page before the tag
-          # was pushed, so the Codeberg release carries the same text.
+          # was pushed, so the published release carries the same text.
           API_TOKEN: ${{ secrets.RELEASE_API_TOKEN || vars.RELEASE_API_TOKEN || secrets.GITHUB_TOKEN }}
         run: |
           set -eu
           # The description written on the release page is what people came to
           # read, so it goes first and CI appends its own part below a separator.
           manual=""
-          site="${FORGEJO_PUBLIC_URL:-https://git.nya.shirkneko.top:20003}"
+          site="https://git.nya.shirkneko.top:20003"
           api="${site}/api/v1/repos/${GITHUB_REPOSITORY}"
           if curl -sS --connect-timeout 10 --max-time 30 -f \
             -H "Authorization: token ${API_TOKEN}" \
@@ -221,7 +223,7 @@ jobs:
           bash .github/scripts/ci/codeberg-release.sh
 
       # Telegram is delivered from the runner: the APKs are already in this
-      # workspace, so nothing has to be fetched back from Codeberg first.
+      # workspace, so nothing has to be fetched back from the release host first.
       - name: Upload to Telegram
         if: github.ref_type == 'tag'
         continue-on-error: true
@@ -244,46 +246,15 @@ jobs:
           . "${GITHUB_WORKSPACE}/.github/scripts/ci/common.sh"
           ci_artifact_put release "${GITHUB_WORKSPACE}/release/"
 
-  # A tag push publishes every release file as an asset of the tag's Codeberg
-  # release: the kernel modules, ksud, ksuinit and the manager APK. Asset names
-  # are flat, so the files are named uniquely at packing time; the Forgejo
-  # release page only links to the Codeberg one.
+  # A tag push publishes every release file as an asset of the tag's release in
+  # this repository (shirkneko/SukiSU): the kernel modules, ksud, ksuinit and
+  # the manager APK. Asset names are flat, so the files are named uniquely at
+  # packing time.
       - name: Write the job summary
         env:
-          CODEBERG_TOKEN: ${{ secrets.CODEBERG_TOKEN }}
-          CODEBERG_REPO: ${{ vars.CODEBERG_REPO || 'zako_nya/SukiSU' }}
+          CODEBERG_TOKEN: ${{ secrets.RELEASE_API_TOKEN || vars.RELEASE_API_TOKEN || secrets.GITHUB_TOKEN }}
+          CODEBERG_REPO: shirkneko/SukiSU
         run: |
           set -eux
           . "${GITHUB_WORKSPACE}/.github/scripts/ci/common.sh"
           ci_summary_release "发行文件" "${GITHUB_REF_NAME}" release
-
-  publish-release:
-    needs: [assemble]
-    runs-on: ubuntu-latest
-    steps:
-      # The release step calls .github/scripts/ci/forgejo-release.sh, so this job
-      # needs the tree as well; it used to be one inline curl block.
-      - name: Checkout
-        env:
-          TOKEN: ${{ secrets.CHECKOUT_TOKEN || vars.CHECKOUT_TOKEN || secrets.GITHUB_TOKEN }}
-        run: /ci/tools/bin/ci-checkout
-
-      # Nothing is uploaded here any more: the files are Codeberg release
-      # assets, so this job only points the Forgejo release page at them.
-      - name: Point the release page at the Codeberg assets
-        if: github.ref_type == 'tag'
-        env:
-          # Dedicated token with write:repository. The built-in GITHUB_TOKEN is
-          # only a fallback: it may lack release permissions on this instance.
-          API_TOKEN: ${{ secrets.RELEASE_API_TOKEN || vars.RELEASE_API_TOKEN || secrets.GITHUB_TOKEN }}
-          CODEBERG_REPO: ${{ vars.CODEBERG_REPO || 'zako_nya/SukiSU' }}
-          CODEBERG_WEB: ${{ vars.CODEBERG_WEB || 'https://codeberg.org' }}
-        run: |
-          set -eu
-          export RELEASE_TAG="${GITHUB_REF_NAME}"
-          export RELEASE_NAME="${GITHUB_REF_NAME}"
-          export RELEASE_PRERELEASE=false
-          RELEASE_BODY="$(printf 'Release files built by CI.\n\n下载 / Download: %s/%s/releases/tag/%s\n' \
-            "$CODEBERG_WEB" "$CODEBERG_REPO" "$GITHUB_REF_NAME")"
-          export RELEASE_BODY
-          bash .github/scripts/ci/forgejo-release.sh

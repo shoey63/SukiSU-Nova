@@ -181,7 +181,7 @@ jobs:
       expected_hash: ${{ needs.generate-key.outputs.expected_hash || '' }}
       version_code: ${{ needs.determine-version.outputs.version_code }}
       release_build: false
-    # ddk-lkm archives its .ko files on Codeberg, so the token has to reach it.
+    # ddk-lkm archives its .ko files on the release host, so the token has to reach it.
     secrets: inherit
 
   build-ksuinit:

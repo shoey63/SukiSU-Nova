@@ -97,10 +97,10 @@ jobs:
         env:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ARTIFACTS_RUN: ${{ inputs.artifacts_run }}
-          # Codeberg release assets are downloaded anonymously; only the
-          # repository matters.
-          CODEBERG_ARTIFACT_REPO: ${{ vars.CODEBERG_ARTIFACT_REPO || 'zako_nya/SukiSU-CI' }}
-          CODEBERG_ARTIFACT_TOKEN: ${{ secrets.CODEBERG_ARTIFACT_TOKEN || secrets.CODEBERG_TOKEN }}
+          # Release assets are downloaded anonymously; only the repository
+          # matters.
+          CODEBERG_ARTIFACT_REPO: shirkneko/SukiSU
+          CODEBERG_ARTIFACT_TOKEN: ${{ secrets.RELEASE_API_TOKEN || vars.RELEASE_API_TOKEN || secrets.GITHUB_TOKEN }}
         run: |
           set -eux
           . "${GITHUB_WORKSPACE}/.github/scripts/ci/common.sh"
@@ -141,7 +141,7 @@ jobs:
             echo "-- $split"
             unzip -l "$split" | grep ' lib/' | awk -F/ '{print $2}' | sort -u
           done
-          # Both the Codeberg release title and the Forgejo one carry the
+          # Both the release title and the Forgejo one carry the
           # version code, which is part of the signed split's name:
           #   SukiSU_Nova_v3.0.0-r1_35100-x86_64-release.apk -> 35100
           # Anchored on the trailing `-<arch>-<buildType>` so the digit run in
@@ -185,15 +185,16 @@ jobs:
           } > "$published/notes.md"
           echo "published to ${published}"
 
-      # The signed APKs become the assets of the channel's Codeberg release.
-      # The manager polls `releases/tags/manager-ci`, reads the version code out
-      # of the asset name and downloads that APK, so there is no manifest and
-      # no second transport in this path.
+      # The signed APKs become the assets of the channel's release in this
+      # repository (shirkneko/SukiSU). The manager polls `releases/tags/manager-ci`,
+      # reads the version code out of the asset name and downloads that APK, so
+      # there is no manifest and no second transport in this path.
       - name: Publish the signed manager release
         if: ${{ inputs.publish && steps.channel.outputs.publish == 'true' }}
         env:
-          CODEBERG_TOKEN: ${{ secrets.CODEBERG_TOKEN }}
-          CODEBERG_REPO: ${{ vars.CODEBERG_REPO || 'zako_nya/SukiSU' }}
+          CODEBERG_TOKEN: ${{ secrets.RELEASE_API_TOKEN || vars.RELEASE_API_TOKEN || secrets.GITHUB_TOKEN }}
+          CODEBERG_REPO: shirkneko/SukiSU
+          CODEBERG_WEB: https://git.nya.shirkneko.top:20003
           CODEBERG_TAG: ${{ steps.channel.outputs.tag }}
           CODEBERG_ASSETS_DIR: apks/split
           CODEBERG_BODY_FILE: codeberg-notes.md
@@ -220,19 +221,19 @@ jobs:
             git log -1 --format='%B'
             echo '```'
           } > codeberg-notes.md
-          echo "publishing ${tag} as a Codeberg release"
+          echo "publishing ${tag} as a release in ${CODEBERG_REPO}"
           bash .github/scripts/ci/codeberg-release.sh
 
       # The summary is written right after the upload: the links are only valid
-      # once Codeberg holds the assets, and a later step failing must not hide
+      # once the release holds the assets, and a later step failing must not hide
       # them.
       - name: Write the job summary
         if: ${{ inputs.publish && steps.channel.outputs.publish == 'true' }}
         env:
-          # The summary only needs a token for the "Codeberg is configured"
+          # The summary only needs a token for the "release host is configured"
           # check, and the repository for the download prefix.
-          CODEBERG_TOKEN: ${{ secrets.CODEBERG_TOKEN }}
-          CODEBERG_REPO: ${{ vars.CODEBERG_REPO || 'zako_nya/SukiSU' }}
+          CODEBERG_TOKEN: ${{ secrets.RELEASE_API_TOKEN || vars.RELEASE_API_TOKEN || secrets.GITHUB_TOKEN }}
+          CODEBERG_REPO: shirkneko/SukiSU
         run: |
           set -eux
           . "${GITHUB_WORKSPACE}/.github/scripts/ci/common.sh"
@@ -241,40 +242,9 @@ jobs:
             "${{ steps.channel.outputs.tag }}" \
             apks/split/*.apk
 
-      # The APKs are Codeberg release assets: the Forgejo release only carries
-      # the link, so the tunnel never sees the APK bytes.
-      #
-      # Consequence: the manager's Forgejo update source has no APK to offer for
-      # this tag; its built-in Codeberg release source does.
-      - name: Point the release at the Codeberg assets
-        if: ${{ inputs.publish && steps.channel.outputs.publish == 'true' }}
-        env:
-          # Dedicated token with write:repository. The built-in GITHUB_TOKEN is
-          # only a fallback: it may lack release permissions on this instance.
-          API_TOKEN: ${{ secrets.RELEASE_API_TOKEN || vars.RELEASE_API_TOKEN || secrets.GITHUB_TOKEN }}
-          CODEBERG_REPO: ${{ vars.CODEBERG_REPO || 'zako_nya/SukiSU' }}
-          CODEBERG_WEB: ${{ vars.CODEBERG_WEB || 'https://codeberg.org' }}
-          RELEASE_TAG: ${{ steps.channel.outputs.tag }}
-          RELEASE_TITLE: ${{ steps.channel.outputs.title }}
-          RELEASE_RECREATE: "true"
-        run: |
-          set -eu
-          code="${APK_VERSION_CODE:?the split step recorded no version code}"
-          # The app parses the version out of the release title, so a name that
-          # does not carry one must fail here rather than publish a broken release.
-          case "$code" in
-            '' | *[!0-9]*) echo "invalid version code: ${code}" >&2; exit 1 ;;
-          esac
-          export RELEASE_NAME="${RELEASE_TITLE} (${code})"
-          export RELEASE_PRERELEASE=true
-          RELEASE_BODY="$(printf 'Rolling %s build from %s. Experimental; may be unstable.\n\n下载 / Download: %s/%s/releases/tag/%s\n' \
-            "$RELEASE_TITLE" "$GITHUB_REF_NAME" "$CODEBERG_WEB" "$CODEBERG_REPO" "$RELEASE_TAG")"
-          export RELEASE_BODY
-          bash .github/scripts/ci/forgejo-release.sh
-
       # Telegram is delivered from the runner: the APKs are already in this
-      # workspace, so nothing has to be fetched back from Codeberg first. A
-      # delivery failure only costs the notification.
+      # workspace, so nothing has to be fetched back from the release host
+      # first. A delivery failure only costs the notification.
       - name: Upload to Telegram
         if: ${{ inputs.publish && steps.channel.outputs.publish == 'true' }}
         continue-on-error: true

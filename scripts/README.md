@@ -45,5 +45,5 @@ CI_ROOT='X:/other/forgejo-ci' bash scripts/host/seed-cargo-cache.sh
 三个种子脚本都是幂等的，可重复执行。`prepare-ddk-x64.sh` 依赖 `/opt/ddk/src`、
 `/opt/ddk/clang`、`/opt/ddk/rust` 已就位。
 
-产物传输的完整链路（`/ci` → EasyTier 对端 → Codeberg release → Forgejo Artifacts）见
+产物传输的完整链路（`/ci` → EasyTier 对端 → 本仓库 release → Forgejo Artifacts）见
 `.github/CI.md` 的 "Artifact transport" 一节。

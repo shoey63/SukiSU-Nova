@@ -1545,7 +1545,7 @@
     <string name="update_sources_pinned_hint">Pinned to %1$s; when it is unreachable the fastest source is used instead.</string>
     <string name="update_sources_ping_hint">Ping measures release API latency and samples the APK download speed.</string>
     <string name="update_sources_default_source">Built-in sources</string>
-    <string name="update_sources_codeberg_name">Codeberg releases</string>
+    <string name="update_sources_default_name">SukiSU releases</string>
     <string name="update_sources_custom_sources">Custom sources</string>
     <string name="update_sources_default_badge">Built-in</string>
     <string name="update_sources_pinned_badge">Pinned</string>

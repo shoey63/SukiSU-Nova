@@ -25,7 +25,8 @@ enum class UpdateSourcePlatform {
      * A CNB repository that publishes ordinary files instead of releases.
      * Each channel keeps a `manifest.json` on its own branch, and the APK
      * links are raw file URLs. Kept for sources saved by older builds; CI
-     * publishes to Codeberg now, and the CNB repositories were removed.
+     * publishes to the project's own Forgejo releases now, and the CNB
+     * repositories were removed.
      */
     CNB_RAW,
 }
@@ -141,20 +142,22 @@ data class ParsedUpdateSource(
 
 object UpdateSourceDefaults {
     /**
-     * Default source id. Older builds stored `cnb` here; a pin that no longer
-     * matches a built-in source falls back to this one, so it keeps resolving.
+     * Default source id. Older builds stored `cnb` or `codeberg` here; a pin
+     * that no longer matches a built-in source falls back to this one, so it
+     * keeps resolving.
      */
-    const val DEFAULT_ID = "codeberg"
+    const val DEFAULT_ID = "default"
 
     /**
-     * Where CI publishes. Codeberg serves the same release JSON as GitHub, so
-     * `releases/latest` is the stable channel and `releases/tags/manager-ci` is
-     * the rolling one -- no manifest file stands between the build and the app.
+     * Where CI publishes: the project's own Forgejo repository
+     * (git.nya.shirkneko.top:20003). Forgejo serves the same release JSON as
+     * GitHub, so `releases/latest` is the stable channel and
+     * `releases/tags/manager-ci` is the rolling one -- no manifest file stands
+     * between the build and the app.
      */
-    const val CODEBERG_ID = "codeberg"
-    const val CODEBERG_BASE_URL = "https://codeberg.org"
-    const val CODEBERG_OWNER = "zako_nya"
-    const val CODEBERG_REPO = "SukiSU"
+    const val DEFAULT_BASE_URL = "https://git.nya.shirkneko.top:20003"
+    const val DEFAULT_OWNER = "shirkneko"
+    const val DEFAULT_REPO = "SukiSU"
 
     const val CI_TAG = "manager-ci"
     const val STABLE_ENDPOINT = "latest"
@@ -167,22 +170,19 @@ object UpdateSourceDefaults {
     /** Upper bound for custom sources; built-in sources are always present. */
     const val MAX_CUSTOM_SOURCES = 10
 
-    /** Default source: the Codeberg release feed CI publishes to. */
+    /** Default source: the SukiSU release feed CI publishes to. */
     val DEFAULT = UpdateSourceConfig(
         id = DEFAULT_ID,
         name = "",
         platform = UpdateSourcePlatform.GITEA_FORGEJO,
-        baseUrl = CODEBERG_BASE_URL,
-        owner = CODEBERG_OWNER,
-        repo = CODEBERG_REPO,
+        baseUrl = DEFAULT_BASE_URL,
+        owner = DEFAULT_OWNER,
+        repo = DEFAULT_REPO,
         enabled = true,
     )
 
-    /** The same feed, by its own name; cannot be removed from the list. */
-    val CODEBERG = DEFAULT
-
-    /** All built-in sources. CNB is gone: the repositories it hosted are banned. */
-    val BUILTIN_SOURCES: List<UpdateSourceConfig> = listOf(CODEBERG)
+    /** All built-in sources. */
+    val BUILTIN_SOURCES: List<UpdateSourceConfig> = listOf(DEFAULT)
 
     fun isBuiltinId(id: String): Boolean = BUILTIN_SOURCES.any { it.id == id }
 }

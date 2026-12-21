@@ -1,17 +1,20 @@
 #!/usr/bin/env bash
-# Codeberg (Forgejo) release API helpers.
+# Release API helpers for the SukiSU Forgejo instance.
 #
-# Everything the CI publishes is a release asset now. A release is one
-# snapshot, its tag names the channel, and `/releases/latest` answers the
-# stable channel without a manifest of our own: Codeberg's API already returns
-# the same JSON the manager parses for GitHub.
+# Everything the CI publishes is a release asset. A release is one snapshot,
+# its tag names the channel, and `/releases/latest` answers the stable channel
+# without a manifest of our own: Forgejo's API returns the same JSON the manager
+# parses for GitHub.
+#
+# The helpers keep their historical `cb_*` / `CODEBERG_*` names; the defaults
+# point at the project's own repository (shirkneko/SukiSU on git.nya.shirkneko.top).
 #
 # Environment:
 #   CODEBERG_TOKEN           token with write:repository on the release repo
-#   CODEBERG_API             default https://codeberg.org/api/v1
-#   CODEBERG_WEB             default https://codeberg.org
-#   CODEBERG_REPO            published releases (default zako_nya/SukiSU)
-#   CODEBERG_ARTIFACT_REPO   run transport (default zako_nya/SukiSU-CI)
+#   CODEBERG_API             default https://git.nya.shirkneko.top:20003/api/v1
+#   CODEBERG_WEB             default https://git.nya.shirkneko.top:20003
+#   CODEBERG_REPO            published releases (default shirkneko/SukiSU)
+#   CODEBERG_ARTIFACT_REPO   run transport (default shirkneko/SukiSU)
 #   CODEBERG_ARTIFACT_TOKEN  token for the transport repo, falls back to
 #                            CODEBERG_TOKEN
 #
@@ -34,24 +37,24 @@ cb_artifact_token() {
 
 # cb_api -> the API root, without a trailing slash
 cb_api() {
-	local api="${CODEBERG_API:-https://codeberg.org/api/v1}"
+	local api="${CODEBERG_API:-https://git.nya.shirkneko.top:20003/api/v1}"
 	printf '%s\n' "${api%/}"
 }
 
 # cb_web -> the public host, without a trailing slash
 cb_web() {
-	local web="${CODEBERG_WEB:-https://codeberg.org}"
+	local web="${CODEBERG_WEB:-https://git.nya.shirkneko.top:20003}"
 	printf '%s\n' "${web%/}"
 }
 
 # cb_repo -> the repository that holds published builds
 cb_repo() {
-	printf '%s\n' "${CODEBERG_REPO:-zako_nya/SukiSU}"
+	printf '%s\n' "${CODEBERG_REPO:-shirkneko/SukiSU}"
 }
 
 # cb_artifact_repo -> the repository that carries artifacts between jobs
 cb_artifact_repo() {
-	printf '%s\n' "${CODEBERG_ARTIFACT_REPO:-zako_nya/SukiSU-CI}"
+	printf '%s\n' "${CODEBERG_ARTIFACT_REPO:-shirkneko/SukiSU}"
 }
 
 # cb_use_artifact_token
@@ -173,9 +176,12 @@ cb_request() {
 }
 
 # cb_ensure_releases [REPO]
-#   Enables the repository's Releases unit. Codeberg creates repos with it
-#   off, and a disabled unit answers 404 on every /releases endpoint -- which
-#   reads like a missing repository instead of a disabled feature.
+#   Enables the repository's Releases unit. A fresh repository can be created
+#   with it off, and a disabled unit answers 404 on every /releases endpoint --
+#   which reads like a missing repository instead of a disabled feature.
+#   The PATCH needs repository admin rights, which a release-scoped token may
+#   not have, so a refusal only warns: the release call that follows reports
+#   the real failure if the unit really is off.
 cb_ensure_releases() {
 	local repo="${1:-$(cb_repo)}"
 	local tmp status
@@ -184,8 +190,7 @@ cb_ensure_releases() {
 		-H 'Content-Type: application/json' -d '{"has_releases":true}')" || true
 	rm -f "$tmp"
 	if [ "$status" != "200" ]; then
-		echo "codeberg: cannot enable releases on ${repo} (HTTP ${status})" >&2
-		return 1
+		echo "release: cannot enable releases on ${repo} (HTTP ${status}), continuing" >&2
 	fi
 }
 

@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
-# Publish build files as the assets of one Codeberg release.
+# Publish build files as the assets of one Forgejo release.
 #
 # A release is the whole channel: its tag is what the manager polls
 # (`manager-ci`, `manager-dev`, `latest`), its assets are the files, and its
 # body is the changelog. Publishing is a snapshot, so a rebuild replaces the
 # assets instead of adding a second copy of every APK.
+#
+# Defaults to the project's own repository (shirkneko/SukiSU on
+# git.nya.shirkneko.top:20003); the CODEBERG_* names are kept for compatibility.
 #
 # Required:
 #   CODEBERG_TOKEN        token with write:repository on CODEBERG_REPO
@@ -12,14 +15,14 @@
 #   CODEBERG_ASSETS_DIR   directory whose files become the assets
 #
 # Optional:
-#   CODEBERG_REPO         default zako_nya/SukiSU
+#   CODEBERG_REPO         default shirkneko/SukiSU
 #   CODEBERG_NAME         release title (default: the tag)
 #   CODEBERG_BODY_FILE    markdown release notes
 #   CODEBERG_PRERELEASE   true = keep it out of `releases/latest`
 #   CODEBERG_TARGET       branch the tag is created at (default main)
 #   CODEBERG_REPLACE      true = delete the previous assets first (default true)
 #
-# Assets are flat: Codeberg rejects a name that contains a slash, so a tree is
+# Assets are flat: Forgejo rejects a name that contains a slash, so a tree is
 # published by basename. Two files with the same basename are an error rather
 # than a silent overwrite. release.yml already names every file uniquely, and
 # `notes.md` is the release body, not an asset.
@@ -64,10 +67,7 @@ test -d "$ASSETS" || {
 
 # The releases unit is off on a freshly created repository, and every release
 # endpoint answers 404 until it is on.
-cb_ensure_releases "$REPO" || {
-  echo "codeberg: cannot publish to ${REPO}; is the releases unit enabled?" >&2
-  exit 1
-}
+cb_ensure_releases "$REPO" || true
 
 id="$(cb_release_ensure "$TAG" "$NAME" "$BODY_FILE" "$PRERELEASE" "$TARGET" "$REPO")"
 
@@ -120,5 +120,5 @@ if [ "$published" != "$expected" ]; then
   exit 1
 fi
 
-echo "codeberg release published: ${TAG} (${REPO}, $(printf '%s\n' "$published" | wc -l | tr -d ' ') assets)"
+echo "release published: ${TAG} (${REPO}, $(printf '%s\n' "$published" | wc -l | tr -d ' ') assets)"
 echo "release: $(cb_web)/${REPO}/releases/tag/${TAG}"
