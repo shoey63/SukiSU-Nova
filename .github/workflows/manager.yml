@@ -62,11 +62,6 @@ jobs:
 
     env:
       GRADLE_USER_HOME: /ci/tools/gradle
-      # Artifacts travel through the project's own Forgejo releases; without a
-      # token they stay on /ci only.
-      CODEBERG_TOKEN: ${{ secrets.RELEASE_API_TOKEN || vars.RELEASE_API_TOKEN || secrets.GITHUB_TOKEN }}
-      CODEBERG_ARTIFACT_REPO: shirkneko/SukiSU
-      CODEBERG_ARTIFACT_TOKEN: ${{ secrets.RELEASE_API_TOKEN || vars.RELEASE_API_TOKEN || secrets.GITHUB_TOKEN }}
       # The KPM tools live in a different repository (SukiSU_KernelPatch_patch)
       # than the one this job builds. Forgejo's built-in GITHUB_TOKEN is an
       # Actions task token bound to *this* repository: for any other one the API
@@ -289,8 +284,15 @@ jobs:
       # Upload un-repacked APK
       # --------------------------------------------------------
 
-      # The job summary links straight at the release ci_artifact_put writes;
-      # nothing is copied back to the Actions artifact API.
+      # Repack runs on whichever runner is free, so the APK goes through
+      # Forgejo Actions: uploaded here, downloaded by repack-manager by name.
+      - name: Upload the Gradle APK
+        uses: ./.ci-actions/upload-artifact
+        with:
+          name: ${{ steps.determine.outputs.title }}-gradle
+          path: manager/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+
       - name: Store the Gradle APK for LAN handoff
         run: |
           set -eux
@@ -321,13 +323,6 @@ jobs:
     needs: [build-manager]
 
     runs-on: android
-
-    env:
-      # Artifacts travel through the project's own Forgejo releases; without a
-      # token they stay on /ci only.
-      CODEBERG_TOKEN: ${{ secrets.RELEASE_API_TOKEN || vars.RELEASE_API_TOKEN || secrets.GITHUB_TOKEN }}
-      CODEBERG_ARTIFACT_REPO: shirkneko/SukiSU
-      CODEBERG_ARTIFACT_TOKEN: ${{ secrets.RELEASE_API_TOKEN || vars.RELEASE_API_TOKEN || secrets.GITHUB_TOKEN }}
 
     steps:
 
@@ -508,6 +503,13 @@ jobs:
           . "${GITHUB_WORKSPACE}/.github/scripts/ci/common.sh"
           ci_artifact_put sukisu-manager "${GITHUB_WORKSPACE}/dist/"*.apk
           python3 -c 'import json,os,sys; d=sys.argv[1]; f=sorted(x for x in os.listdir(d) if x != "manifest.json" and os.path.isfile(os.path.join(d,x))); json.dump({"files": f}, open(os.path.join(d,"manifest.json"),"w"))' "${CI_ARTIFACT_ROOT}/sukisu-manager"
+
+      - name: Upload the manager APK
+        uses: ./.ci-actions/upload-artifact
+        with:
+          name: sukisu-manager
+          path: dist/*.apk
+          if-no-files-found: error
 
       - name: Write the job summary
         run: |

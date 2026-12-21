@@ -47,11 +47,6 @@ jobs:
     env:
       CARGO_HOME: /ci/tools/cargo
       RUSTUP_HOME: /usr/local/rustup
-      # Artifacts travel through the project's own Forgejo releases; without a
-      # token they stay on /ci only.
-      CODEBERG_TOKEN: ${{ secrets.RELEASE_API_TOKEN || vars.RELEASE_API_TOKEN || secrets.GITHUB_TOKEN }}
-      CODEBERG_ARTIFACT_REPO: shirkneko/SukiSU
-      CODEBERG_ARTIFACT_TOKEN: ${{ secrets.RELEASE_API_TOKEN || vars.RELEASE_API_TOKEN || secrets.GITHUB_TOKEN }}
     steps:
       - name: Checkout
         env:
@@ -154,6 +149,13 @@ jobs:
           . "${GITHUB_WORKSPACE}/.github/scripts/ci/common.sh"
           ci_artifact_put "ksud-${{ matrix.target }}" \
             "target/${{ matrix.target }}/release/ksud"
+
+      - name: Upload the ksud binary
+        uses: ./.ci-actions/upload-artifact
+        with:
+          name: ksud-${{ matrix.target }}
+          path: target/${{ matrix.target }}/release/ksud
+          if-no-files-found: error
 
       - name: Write the job summary
         run: |

@@ -117,57 +117,58 @@ jobs:
 
 ## 跨 job 传产物
 
-不要用 `/ci` 在 job 之间传文件：两台 runner 各有自己的 `/ci`，任务可能被分到不同机器。
-产物统一交给 `common.sh`：
+不要只靠 `/ci` 在 job 之间传文件：两台 runner 各有自己的 `/ci`，任务可能被分到不同机器。
+产物走 Forgejo Actions 的 artifact（和 GitHub 一样），`common.sh` 只负责本机快速路径：
 
 ```yaml
-    env:
-      # 产物经本仓库 release 中转；没有 token 时只留在 /ci 并告警
-      CODEBERG_TOKEN: ${{ secrets.RELEASE_API_TOKEN || vars.RELEASE_API_TOKEN || secrets.GITHUB_TOKEN }}
-      # 每次 run 一个 prerelease（`run-<run_id>`），只保留最近 2 次 run
-      CODEBERG_ARTIFACT_REPO: shirkneko/SukiSU
-      CODEBERG_ARTIFACT_TOKEN: ${{ secrets.RELEASE_API_TOKEN || vars.RELEASE_API_TOKEN || secrets.GITHUB_TOKEN }}
-
     steps:
+      - name: Provide node and the action sources
+        run: |
+          set -eux
+          . .github/scripts/ci/common.sh
+          ci_provide_node
+
       - name: Upload the build artifact
         run: |
           set -eux
           . .github/scripts/ci/common.sh
           ci_artifact_put app-release build/app-release.apk
 
+      # 上传到 Actions，供其它 runner / 其它 job 下载
+      - name: Upload the build artifact to Actions
+        uses: ./.ci-actions/upload-artifact
+        with:
+          name: app-release
+          path: build/app-release.apk
+          if-no-files-found: error
+
       # 消费端（单名 / 全部）
       - name: Download the build artifacts
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -eux
           . .github/scripts/ci/common.sh
           ci_download_artifact app-release artifacts/app-release
           # 或者：ci_download_all_artifacts artifacts
+
+      # 可选兜底：上面的 API 路径失败时用官方 action 再拉一次
+      - name: Download the build artifacts (Forgejo fallback)
+        uses: ./.ci-actions/download-artifact
+        with:
+          path: artifacts
 ```
 
-查找顺序：`/ci` 卷 → EasyTier peer（18080）→ 本仓库 release（该 run 的
-`run-<run_id>` release，每个产物一个 `<name>.zip`）→ Forgejo artifact API。
-release 是跨机器、跨 run 都能用的那一层，大文件也走它，不要改回让每个 job
-自己往 Forgejo 传。
+查找顺序：`/ci` 卷 → EasyTier peer（18080）→ Forgejo Actions artifact API。
+Actions artifact 是跨机器、跨 run 都能用的那一层，大文件也走它；`ci_artifact_put`
+只写本机 `/ci` 副本和 `manifest.json`，不再往任何 release 里塞东西。
 
-制品默认也放在发布仓（`CODEBERG_ARTIFACT_REPO` 默认 `shirkneko/SukiSU`），
-`run-*` release 都标成 prerelease，不会影响管理器读的 `releases/latest`；想
-让制品不出现在发布页，可以把 `CODEBERG_ARTIFACT_REPO` 指到另一个仓库。
-**一次 run 一个 release**（tag `run-<run_id>`），每个产物是里面一个 zip；一次
-上传成功后 `ci_artifact_remote_prune` 把更早 run 的 release 连 tag 一起删掉，
-保留次数由 `CI_ARTIFACT_KEEP_RUNS` 控制（默认 2，约 240 MiB）；更早的 run 只剩
-产出它那台机器的 `/ci`。
-
-上传不再是 git 推分支：一个产物一次 API 上传，zip 里保留目录结构（release
-资产名是扁平的，放不下子目录）。打包/解包走 python3 的 `zipfile`，因为
-`ddk-min` 镜像里没有 `zip`/`unzip`，LKM 产物以前就卡在这一步。
-
-产物和正式发布都在 `https://git.nya.shirkneko.top:20003/shirkneko/SukiSU/releases`：
-job summary 里的下载链接直接指
-`https://git.nya.shirkneko.top:20003/shirkneko/SukiSU/releases/download/<tag>/<file>`。
-`manager-ci`（main）/ `manager-dev`（dev）是发布仓里两个固定的 prerelease，
-`codeberg-release.sh` 每次覆盖它们的资产，旧 APK 不会残留；tag 发布用 tag 名
-建一个正式 release，`releases/latest` 自然就是最新正式版，不再需要 stable 清单。
-管理器内置的更新源读的也是这个仓库的 release API。
+`manager-ci`（main）/ `manager-dev`（dev）和 tag 正式版才是 release 的内容，都在
+`https://git.nya.shirkneko.top:20003/shirkneko/SukiSU/releases`：job summary 里的
+release 下载链接指 `.../releases/download/<tag>/<file>`；`codeberg-release.sh` 每次
+覆盖滚动渠道的资产，旧 APK 不会残留；tag 发布用 tag 名建正式 release，
+`releases/latest` 自然就是最新正式版。管理器内置的更新源读的也是这个仓库的
+release API。
 
 约定：
 
@@ -175,8 +176,9 @@ job summary 里的下载链接直接指
   `sukisu-lkm-aarch64-android14-6.1`、`sukisu-ksud-aarch64-linux-android`、
   `sukisu-manager`；
 - 下载目录统一 `artifacts/`，文件名即 artifact 内的相对路径；
-- 新增产物不需要改任何工作流：`ci_artifact_put` 会归档到 release，summary 里的
-  链接自动生效（在 job 里调 `ci_summary_artifacts <name>...`）。
+- 新增产物：先 `ci_artifact_put <name> <path>`（本机 `/ci` 快速路径），再加一步
+  `uses: ./.ci-actions/upload-artifact`（Actions artifact，跨 runner / 跨 run），
+  summary 里调 `ci_summary_artifacts <name>...`；
 - 跨 run 用 `ci_download_artifact NAME DEST RUN_ID`（Forgejo 自带 action 不支持跨 run）。
 
 ## Job Summary（渲染在 job 日志上方）
@@ -296,8 +298,8 @@ repos:
 | 子模块拉不下来 | `git submodule set-url` 改成实例上的镜像 |
 | 步骤名显示 `./.ci-actions/...` | 给每个 `uses:` 步骤写 `name` |
 | 上传 401 | 用对权限的令牌；内置 `GITHUB_TOKEN` 没有 package 权限 |
-| 跨 runner 找不到产物 | 用 `ci_artifact_put`（经本仓库 release 中转），不要只写 `/ci` |
-| 产物下载链接 404 | 链接指向制品仓 `run-<run_id>` release 里的 `<name>.zip`；先确认这个 job 的 `ci_artifact_put` 真的成功了。若是更早的 run，它的 release 已被 `ci_artifact_remote_prune` 按保留策略删掉，只能在产出它的机器 `/ci` 上找 |
+| 跨 runner 找不到产物 | 除了 `ci_artifact_put`，还要加 `uses: ./.ci-actions/upload-artifact` 把产物传到 Actions |
+| 产物下载链接 404 | summary 链接指向本 run 的 Actions artifact 页面（`/actions/runs/<run>/artifacts/<name>`）；确认该 job 的 `upload-artifact` 步骤跑过。更早的 run 用 `ci_download_artifact NAME DEST RUN_ID` 从 Actions 拉取 |
 | 日志暴露令牌 | 令牌相关命令前后 `set +x` / `set -x` |
 | 任务被分到哪台机器 | 标签相同的 runner 先到先得，没有负载均衡配置 |
 

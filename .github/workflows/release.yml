@@ -101,12 +101,9 @@ jobs:
     needs: [build-lkm, build-ksuinit, build-ksud, manager]
     runs-on: ubuntu-latest
     env:
-      # Artifacts travel through the project's own Forgejo releases; without a
-      # token they stay on /ci only.
+      # Release assets are published to the project's own Forgejo repository.
       CODEBERG_TOKEN: ${{ secrets.RELEASE_API_TOKEN || vars.RELEASE_API_TOKEN || secrets.GITHUB_TOKEN }}
       CODEBERG_REPO: shirkneko/SukiSU
-      CODEBERG_ARTIFACT_REPO: shirkneko/SukiSU
-      CODEBERG_ARTIFACT_TOKEN: ${{ secrets.RELEASE_API_TOKEN || vars.RELEASE_API_TOKEN || secrets.GITHUB_TOKEN }}
     steps:
       - name: Checkout
         env:
@@ -245,6 +242,13 @@ jobs:
           set -eux
           . "${GITHUB_WORKSPACE}/.github/scripts/ci/common.sh"
           ci_artifact_put release "${GITHUB_WORKSPACE}/release/"
+
+      - name: Upload the release bundle
+        uses: ./.ci-actions/upload-artifact
+        with:
+          name: release
+          path: release/
+          if-no-files-found: error
 
   # A tag push publishes every release file as an asset of the tag's release in
   # this repository (shirkneko/SukiSU): the kernel modules, ksud, ksuinit and

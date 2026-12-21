@@ -58,17 +58,20 @@ jobs:
       EXPECTED_HASH: ${{ inputs.expected_hash }}
       KSU_VERSION_CODE: ${{ inputs.version_code }}
       RELEASE_BUILD: ${{ inputs.release_build }}
-      # Artifacts travel through the project's own Forgejo releases; without a
-      # token they stay on /ci only.
-      CODEBERG_TOKEN: ${{ secrets.RELEASE_API_TOKEN || vars.RELEASE_API_TOKEN || secrets.GITHUB_TOKEN }}
-      CODEBERG_ARTIFACT_REPO: shirkneko/SukiSU
-      CODEBERG_ARTIFACT_TOKEN: ${{ secrets.RELEASE_API_TOKEN || vars.RELEASE_API_TOKEN || secrets.GITHUB_TOKEN }}
 
     steps:
       - name: Checkout
         env:
           TOKEN: ${{ secrets.CHECKOUT_TOKEN || vars.CHECKOUT_TOKEN || secrets.GITHUB_TOKEN }}
         run: /ci/tools/bin/ci-checkout
+
+      # The kernel modules are uploaded as Forgejo Actions artifacts so the
+      # consumer jobs can fetch them on whichever runner they land.
+      - name: Provide node and the action sources
+        run: |
+          set -eux
+          . "${GITHUB_WORKSPACE}/.github/scripts/ci/common.sh"
+          ci_provide_node
 
       - name: Pick make parallelism
         run: |
@@ -133,6 +136,15 @@ jobs:
           . "${GITHUB_WORKSPACE}/.github/scripts/ci/common.sh"
           ci_artifact_put "aarch64-${KMI}-lkm" \
             "${GITHUB_WORKSPACE}/out/aarch64/${KMI}_kernelsu.ko"
+
+      # Per-architecture artifact names match the directory names the consumer
+      # jobs expect, so `download-artifact` recreates the same layout.
+      - name: Upload the aarch64 module
+        uses: ./.ci-actions/upload-artifact
+        with:
+          name: aarch64-${{ inputs.kmi }}-lkm
+          path: out/aarch64/${{ inputs.kmi }}_kernelsu.ko
+          if-no-files-found: error
 
       - name: Build kernelsu.ko for x64
         run: |
@@ -229,8 +241,12 @@ jobs:
           ci_artifact_put "x86_64-${KMI}-lkm" \
             "${GITHUB_WORKSPACE}/out/x86_64/${KMI}_kernelsu.ko"
 
-      # The job summary links straight at the release ci_artifact_put
-      # wrote; nothing is copied back to the Actions artifact API.
+      - name: Upload the x86_64 module
+        uses: ./.ci-actions/upload-artifact
+        with:
+          name: x86_64-${{ inputs.kmi }}-lkm
+          path: out/x86_64/${{ inputs.kmi }}_kernelsu.ko
+          if-no-files-found: error
 
       - name: Write the job summary
         run: |

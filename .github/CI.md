@@ -127,7 +127,7 @@ one, so a running job keeps the image it started with.
 | --- | --- |
 | `actions/checkout` | `/ci/tools/bin/ci-checkout`, which clones from a shared bare mirror in `/ci/repo-cache` with `--shared` |
 | `actions/setup-java`, `android-actions/setup-android`, `nttld/setup-ndk`, `Swatinem/rust-cache` | baked into the image; each job runs a `Check toolchain` step |
-| `actions/upload-artifact`, `actions/download-artifact` | `ci_artifact_put` / `ci_download_artifact` from `.github/scripts/ci/common.sh`; a release in this repository (`shirkneko/SukiSU`) is the storage and the cross-runner transport, and summaries link to it |
+| `actions/upload-artifact`, `actions/download-artifact` | `./.ci-actions/upload-artifact` / `download-artifact` (seeded from `/ci/tools/actions` by `ci_provide_node`) store artifacts in Forgejo Actions; `ci_artifact_put` / `ci_download_artifact` in `.github/scripts/ci/common.sh` add the fast `/ci` + EasyTier peer path in front of it, and summaries link to the run's artifacts |
 | `softprops/action-gh-release` | files collected under `${CI_ARTIFACT_ROOT}/release` |
 | `gh release` publishing | split APKs become the assets of the channel's release in this repository (`codeberg-release.sh`, default `shirkneko/SukiSU` on `git.nya.shirkneko.top:20003`), and a copy stays in `${CI_ARTIFACT_ROOT}/manager-<channel>/<sha>` |
 
@@ -182,32 +182,17 @@ so artifacts move through these places, tried in this order by
 2. **EasyTier peer** — each runner serves `/ci/runs` on port 18080
    (`scripts/host/artifact-server.sh`), so the other host can fetch the same tree.
    Flat files only: the manifest fetch rejects any entry containing `/`.
-3. **Forgejo releases** — every artifact is also published as the asset of one
-   release in `CODEBERG_ARTIFACT_REPO` (default `shirkneko/SukiSU`, the same
-   repository as the published builds): one prerelease per run
-   (`run-<run_id>`), one `<artifact>.zip` per artifact. This is the path that
-   works across hosts *and* across runs, and the archive keeps the directory
-   layout the peer transfer cannot. Downloads are plain release URLs.
+3. **Forgejo Actions artifacts** — the producer job also uploads the files with
+   `uses: ./.ci-actions/upload-artifact` (the `actions/upload-artifact` action
+   seeded into `.ci-actions/` by `ci_provide_node`), and the consumer job fetches
+   them with `ci_download_artifact` through the repository's
+   `/actions/artifacts` API, or with `uses: ./.ci-actions/download-artifact` as
+   the fallback step. This is the path that works across hosts *and* across
+   runs, and it is what the run page lists as the run's artifacts.
 
-   One zip per artifact, not one file per asset: a job uploads once instead of
-   dozens of times, and a release asset cannot carry a slash. The archive is
-   made with `python3 -m zipfile`, not the `zip` command: the ddk-min image that
-   builds the kernel modules has python3 but no zip/unzip, and a missing `zip`
-   used to leave every LKM on `/ci` alone. `ci_artifact_put` replaces the
-   same-named asset, so a re-run of a job does not collide, and
-   `ci_artifact_remote_prune` deletes the releases of runs older than the newest
-   `CI_ARTIFACT_KEEP_RUNS` (default 2, ~240 MiB), once per run per runner, never
-   touching the run that is pruning — deleting a release is also what makes the
-   files unreachable instead of accumulating in attachments. Older runs therefore
-   cannot be fetched from the release host any more; they stay on `/ci` only
-   where they were produced.
-
-   The run releases are marked prerelease and carry a `run-` tag, so the
-   manager's stable channel (`releases/latest`) never picks them up. Point
-   `CODEBERG_ARTIFACT_REPO` at another repository if they should not show up in
-   this one's release list.
-4. **Forgejo Artifacts API** — last resort (zip download); needs a token and is
-   the slow endpoint.
+Nothing is stored as a repository release: `run-*` releases were tried and
+removed because they cluttered the release list next to the published builds.
+Build artifacts live only on `/ci` and in Forgejo Actions.
 
 All release assets live on the project's own Forgejo instance
 (`https://git.nya.shirkneko.top:20003/shirkneko/SukiSU/releases`). Job summaries
@@ -236,11 +221,11 @@ docker run --rm -v forgejo-ci:/ci alpine ls /ci/tools/bin
 `valid_volumes` matters: act silently drops a `--volume` it has not been told to
 allow, and the job then writes to a throwaway `/ci` inside the container.
 
-Without `CODEBERG_TOKEN` the puts stay on `/ci` (and warn), which only works when
-every job of the run landed on the same host; nothing fails, so a PR build still
-runs. The publish steps are stricter: `codeberg-release.sh` fails when the token
-is missing, because a release that was never created must not look like a
-successful publish.
+Each producer job calls `ci_artifact_put` for the local `/ci` copy and then
+uploads the same files to Forgejo Actions with `./.ci-actions/upload-artifact`
+(`ci_provide_node` has to run earlier in that job). The publish steps are
+stricter: `codeberg-release.sh` fails when `CODEBERG_TOKEN` is missing, because
+a release that was never created must not look like a successful publish.
 
 ## Secrets and variables
 
@@ -275,11 +260,9 @@ from any other ref signs nothing and publishes nothing.
 
 `CODEBERG_TOKEN` needs `write:repository` on the publication repository; the
 workflows take it from `RELEASE_API_TOKEN` (repository secret or variable),
-falling back to the built-in `GITHUB_TOKEN` of this repository.
-`CODEBERG_ARTIFACT_REPO` (default `shirkneko/SukiSU`) is the repository that
-holds the build-to-build transport as `run-<run_id>` prereleases; those are not
-published assets. `CODEBERG_ARTIFACT_TOKEN` overrides the token for that
-repository and falls back to the same token.
+falling back to the built-in `GITHUB_TOKEN` of this repository. Build
+artifacts between jobs use Forgejo Actions artifacts, not releases, so they need
+no extra token or repository.
 
 A fresh Forgejo repository can be created with its Releases unit **off**, and
 every `/releases` endpoint then answers 404 — which reads like a missing
@@ -287,8 +270,8 @@ repository rather than a disabled feature. `codeberg-release.sh` enables it
 before the first publish (`PATCH /repos/{owner}/{repo}` with `has_releases`).
 
 The publication repository (`shirkneko/SukiSU`) has to exist and be public
-before the first publish; `CODEBERG_REPO` / `CODEBERG_ARTIFACT_REPO` override the
-names when they live somewhere else.
+before the first publish; `CODEBERG_REPO` overrides the name when it lives
+somewhere else.
 
 Telegram delivery is a plain workflow step: the APKs are already in the
 workspace when the build is published, so `telegram-upload.sh` sends them from

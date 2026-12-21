@@ -14,9 +14,9 @@
 #   CODEBERG_API             default https://git.nya.shirkneko.top:20003/api/v1
 #   CODEBERG_WEB             default https://git.nya.shirkneko.top:20003
 #   CODEBERG_REPO            published releases (default shirkneko/SukiSU)
-#   CODEBERG_ARTIFACT_REPO   run transport (default shirkneko/SukiSU)
-#   CODEBERG_ARTIFACT_TOKEN  token for the transport repo, falls back to
-#                            CODEBERG_TOKEN
+#
+# Build artifacts between jobs do not go through releases; they are Forgejo
+# Actions artifacts (see common.sh). Only published builds use this library.
 #
 # The token never reaches a command line or a log: curl reads it from a 0600
 # config file (`-K`), the helpers switch xtrace off before they touch it, and
@@ -28,11 +28,6 @@
 # cb_token -> the publication token
 cb_token() {
 	printf '%s\n' "${CODEBERG_TOKEN:-}"
-}
-
-# cb_artifact_token -> the token that can write to the transport repository
-cb_artifact_token() {
-	printf '%s\n' "${CODEBERG_ARTIFACT_TOKEN:-${CODEBERG_TOKEN:-}}"
 }
 
 # cb_api -> the API root, without a trailing slash
@@ -52,23 +47,8 @@ cb_repo() {
 	printf '%s\n' "${CODEBERG_REPO:-shirkneko/SukiSU}"
 }
 
-# cb_artifact_repo -> the repository that carries artifacts between jobs
-cb_artifact_repo() {
-	printf '%s\n' "${CODEBERG_ARTIFACT_REPO:-shirkneko/SukiSU}"
-}
-
-# cb_use_artifact_token
-#   Points later requests at the transport repository's token. The assignment
-#   happens behind `set +x` so a traced step cannot print the value.
-cb_use_artifact_token() {
-	case $- in
-	*x*) set +x ;;
-	esac
-	CB_REQUEST_TOKEN="$(cb_artifact_token)"
-}
-
 # cb_use_publish_token
-#   Points later requests back at the publication token.
+#   Points later requests at the publication token.
 cb_use_publish_token() {
 	case $- in
 	*x*) set +x ;;

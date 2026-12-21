@@ -4,9 +4,10 @@
 # The workflows were originally written for github.com hosted runners and used
 # marketplace actions for checkout, toolchain setup and artifact passing. This
 # runner has no access to github.com, so every one of those actions is replaced
-# with a plain script. Artifacts are exchanged through a host directory that the
-# runner mounts into each job container (see CI_ARTIFACT_ROOT), because the
-# runner has no artifact service of its own in this setup.
+# with a plain script. Artifacts are stored in Forgejo Actions (the
+# upload-artifact / download-artifact actions seeded into .ci-actions) and
+# cached in the host directory the runner mounts into each job container (see
+# CI_ARTIFACT_ROOT) for the fast same-host path.
 
 set -eu
 # The job shell differs per image (bash on the hosted-like images, dash in
@@ -17,20 +18,11 @@ fi
 
 CI_REMOTE="${CI_REMOTE:-https://git.nya.shirkneko.top:20003}"
 CI_ARTIFACT_ROOT="${CI_ARTIFACT_ROOT:-/ci/runs/${GITHUB_RUN_ID:-local}}"
-# The project's own Forgejo repository carries artifacts between runners. /ci
-# only exists on the host that wrote the file, and the Forgejo artifact API is
-# the slow endpoint, so every artifact is also published as the asset of one
-# release per run (`run-<run_id>`): one zip per artifact, a download is a plain
-# release URL, and pruning a run is deleting its release.
-#
-# The files live in the same repository (CODEBERG_ARTIFACT_REPO defaults to
-# shirkneko/SukiSU) and are marked prerelease, so the manager's stable update
-# check (`releases/latest`) never picks them up. Set CODEBERG_ARTIFACT_REPO to
-# another repository to keep them out of the release list.
-CI_ARTIFACT_TAG_PREFIX="${CI_ARTIFACT_TAG_PREFIX:-run-}"
-# An artifact release of a full build is ~120 MiB, so only the newest few runs
-# are kept.
-CI_ARTIFACT_KEEP_RUNS="${CI_ARTIFACT_KEEP_RUNS:-2}"
+# Jobs may land on different runners, and a re-run may need another run's
+# output. ci_artifact_put keeps a copy in /ci (fast path on the same host), and
+# every producer job uploads the same files as Forgejo Actions artifacts
+# (`./.ci-actions/upload-artifact`), which is what carries them across hosts
+# and across runs. Nothing is stored as a repository release.
 
 # The release API helpers live in codeberg.sh. Prefer the directory this file
 # lives in (BASH_SOURCE), then the workspace, so sourcing works from any cwd and
@@ -137,168 +129,16 @@ ci_artifact_put() {
 	done
 	ci_artifact_manifest "$dest"
 	echo "stored artifact ${name} in ${dest}"
-	ci_artifact_remote_put "$name" "$dest"
-}
-
-# ci_artifact_zip_dir DIR OUT
-#   Packs DIR's contents (not DIR itself) into OUT. `zip` is missing from the
-#   ddk-min image where the kernel modules are built; python3 is present in
-#   both images, and the stdlib does the same job with no extra dependency.
-ci_artifact_zip_dir() {
-	python3 - "$1" "$2" <<'PY'
-import os
-import sys
-import zipfile
-
-root, out = sys.argv[1], sys.argv[2]
-with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
-    for base, _dirs, files in os.walk(root):
-        for name in files:
-            path = os.path.join(base, name)
-            archive.write(path, os.path.relpath(path, root))
-PY
-}
-
-# ci_artifact_remote_tag [RUN_ID]
-#   One release per run, named after the run id so the age of a release is
-#   visible without reading it and pruning a run is deleting one tag.
-ci_artifact_remote_tag() {
-	printf '%s%s\n' "$CI_ARTIFACT_TAG_PREFIX" "${1:-${GITHUB_RUN_ID:-local}}"
-}
-
-# ci_artifact_remote_enabled
-#   Write access to the transport repository. CODEBERG_ARTIFACT_TOKEN wins so
-#   the archives can use their own account; the publication token is the
-#   fallback.
-ci_artifact_remote_enabled() {
-	[ -n "$(cb_artifact_token)" ]
-}
-
-# ci_artifact_remote_release
-#   The id of this run's release, created on first use. The id is cached under
-#   the run directory: every producer job uploads one artifact, and each of them
-#   would otherwise create-or-fetch the same release.
-ci_artifact_remote_release() {
-	local cache="${CI_ARTIFACT_ROOT}/.codeberg-release" id
-	if [ -s "$cache" ]; then
-		cat "$cache"
-		return 0
-	fi
-	cb_use_artifact_token
-	# Best effort: a fresh transport repository is created with the Releases
-	# unit off, and the create below would answer 404 until it is on.
-	cb_ensure_releases "$(cb_artifact_repo)" || true
-	id="$(cb_release_ensure "$(ci_artifact_remote_tag)" \
-		"run ${GITHUB_RUN_ID:-local}" "" true main "$(cb_artifact_repo)")" || return 1
-	printf '%s\n' "$id" >"$cache"
-	printf '%s\n' "$id"
-}
-
-# ci_artifact_remote_put NAME DIR
-#   Publishes DIR as `<name>.zip` on this run's release. A missing token or a
-#   release host outage only warns: this host still has the /ci copy, and the
-#   workflows fall back to the Forgejo artifact API.
-#
-#   One zip per artifact instead of a file per asset: a job uploads one request
-#   instead of dozens, and the archive keeps the directory layout the flat
-#   release assets cannot.
-ci_artifact_remote_put() {
-	local name="$1" dir="$2" repo work zip id
-	if ! ci_artifact_remote_enabled; then
-		echo "artifact ${name}: no release token, keeping it on /ci only" >&2
-		return 0
-	fi
-	repo="$(cb_artifact_repo)"
-	work="$(mktemp -d)"
-	zip="${work}/${name}.zip"
-	# The build image has `zip`, but the ddk-min kernel image does not -- and
-	# that is where the LKM artifacts are produced. python3 is in both.
-	if ! ci_artifact_zip_dir "$dir" "$zip"; then
-		echo "artifact ${name}: cannot pack ${dir} with python3 zipfile" >&2
-		rm -rf "$work" 2>/dev/null || true
-		return 0
-	fi
-	if ! id="$(ci_artifact_remote_release)"; then
-		echo "artifact ${name}: no release for this run on $(cb_web)" >&2
-		rm -rf "$work" 2>/dev/null || true
-		return 0
-	fi
-	if cb_release_drop_asset "$id" "${name}.zip" "$repo" &&
-		cb_release_upload "$id" "$zip" "$repo"; then
-		echo "artifact ${name} archived (${repo} $(ci_artifact_remote_tag)/${name}.zip)"
-		ci_artifact_remote_prune_once
-	else
-		echo "artifact ${name}: release upload failed, keeping the /ci copy only" >&2
-	fi
-	rm -rf "$work" 2>/dev/null || true
-	return 0
-}
-
-# ci_artifact_remote_prune
-#   Deletes the releases of every run older than the newest
-#   CI_ARTIFACT_KEEP_RUNS. The run id in the tag decides the order. The run
-#   doing the pruning is never a candidate: a run can be far down the id order
-#   while still uploading, and deleting its release mid-run would strand the
-#   files the other jobs are about to publish.
-ci_artifact_remote_prune() {
-	local repo keep current ids drops id
-	repo="$(cb_artifact_repo)"
-	keep="${CI_ARTIFACT_KEEP_RUNS:-2}"
-	case "$keep" in
-	'' | *[!0-9]*) keep=2 ;;
-	esac
-	[ "$keep" -gt 0 ] || return 0
-	cb_use_artifact_token
-	current="${GITHUB_RUN_ID:-local}"
-	ids="$(cb_release_tags "$repo" |
-		sed -n "s/^${CI_ARTIFACT_TAG_PREFIX}//p" |
-		grep '^[0-9][0-9]*$' |
-		sort -nr -u)" || true
-	[ -n "$ids" ] || return 0
-	drops="$(printf '%s\n' "$ids" | tail -n +$((keep + 1)) | grep -vx "$current")" || true
-	for id in $drops; do
-		echo "release: pruning artifact release $(ci_artifact_remote_tag "$id") (keeping ${keep} runs)" >&2
-		cb_release_delete "$(ci_artifact_remote_tag "$id")" "$repo" || true
-	done
-	return 0
-}
-
-# ci_artifact_remote_prune_once
-#   ci_artifact_remote_prune, at most once per run per runner: every producer
-#   job archives, and each of them would otherwise list the repository's
-#   releases again. /ci is per host, so this is per host as well, and
-#   concurrent prunes only target the same aged releases (deletion is
-#   idempotent).
-ci_artifact_remote_prune_once() {
-	local marker="${CI_ARTIFACT_ROOT}/.codeberg-prune.done"
-	if ! mkdir "$marker" 2>/dev/null; then
-		return 0
-	fi
-	ci_artifact_remote_prune || true
 }
 
 # ci_artifact_names RUN_ID
-#   One artifact name per line: everything the run's Codeberg release holds,
-#   merged with this host's /ci tree. Both are needed -- a producer that could
-#   not reach Codeberg leaves its artifact only on its own host, and a consumer
-#   on another host only sees the Codeberg copy. Only /ci entries with a
-#   manifest.json count, which excludes the `manager-ci/<sha>` tree. The Forgejo
-#   API is the last resort.
+#   One artifact name per line: this host's /ci tree merged with the run's
+#   Forgejo Actions artifacts. Both are needed -- a producer on another runner
+#   leaves no /ci entry here, and a local-only run may have no Actions
+#   artifact yet. Only /ci entries with a manifest.json count, which excludes
+#   the `manager-ci/<sha>` tree.
 ci_artifact_names() {
-	local run_id="${1:-${GITHUB_RUN_ID:-0}}" names="" local_dir entry remote
-	if ci_artifact_remote_enabled; then
-		cb_use_artifact_token
-		# A failed listing must not quietly degrade to this host's /ci: that
-		# is exactly how an artifact produced on the other runner disappears
-		# from the release without a single error in the log.
-		if remote="$(cb_release_asset_names "$(ci_artifact_remote_tag "$run_id")" "$(cb_artifact_repo)" 2>&1)"; then
-			names="$(printf '%s\n' "$remote" |
-				sed -n 's/\.zip$//p' | sed '/^$/d' | sort -u)"
-		else
-			echo "ci_artifact_names: ${remote}" >&2
-			return 1
-		fi
-	fi
+	local run_id="${1:-${GITHUB_RUN_ID:-0}}" names="" local_dir entry json="" token site api
 	local_dir="/ci/runs/${run_id}"
 	if [ -d "$local_dir" ]; then
 		for entry in "$local_dir"/*/; do
@@ -307,31 +147,30 @@ ci_artifact_names() {
 				sed '/^$/d' | sort -u)"
 		done
 	fi
-	if [ -n "$names" ]; then
-		printf '%s\n' "$names"
-		return 0
-	fi
 
-	local token="${TOKEN:-${GITHUB_TOKEN:-}}"
-	[ -n "$token" ] || return 1
-	local site="${CI_ARTIFACT_BASE:-https://git.nya.shirkneko.top:20003}"
-	local api="${site}/api/v1/repos/${GITHUB_REPOSITORY}"
-	local json
-	if ! curl -fsS --max-time 4 "${site}/api/v1/version" >/dev/null 2>&1; then
-		site="${FORGEJO_PUBLIC_URL:-https://git.nya.shirkneko.top:20003}"
+	token="${TOKEN:-${GITHUB_TOKEN:-}}"
+	if [ -n "$token" ]; then
+		site="${CI_ARTIFACT_BASE:-https://git.nya.shirkneko.top:20003}"
 		api="${site}/api/v1/repos/${GITHUB_REPOSITORY}"
+		if ! curl -fsS --max-time 4 "${site}/api/v1/version" >/dev/null 2>&1; then
+			site="${FORGEJO_PUBLIC_URL:-https://git.nya.shirkneko.top:20003}"
+			api="${site}/api/v1/repos/${GITHUB_REPOSITORY}"
+		fi
+		if json="$(curl -fsS --max-time 30 -H "Authorization: token ${token}" \
+			"${api}/actions/artifacts?limit=100")"; then
+			names="$(printf '%s\n%s\n' "$names" \
+				"$(printf '%s' "$json" | jq -r --argjson rid "${run_id:-0}" \
+					'.[] | select(.expired == false) | select($rid == 0 or .run_id == $rid) | .name' |
+					sort -u)" | sed '/^$/d' | sort -u)"
+		fi
 	fi
-	json="$(curl -fsS --max-time 30 -H "Authorization: token ${token}" \
-		"${api}/actions/artifacts?limit=100")" || return 1
-	printf '%s' "$json" | jq -r --argjson rid "${run_id:-0}" \
-		'.[] | select(.expired == false) | select($rid == 0 or .run_id == $rid) | .name' |
-		sort -u
+	[ -n "$names" ] || return 1
+	printf '%s\n' "$names"
 }
 
 # ci_download_artifact NAME DEST [RUN_ID]
 #   Fetch one artifact into DEST, cheapest source first: this host's /ci copy,
-#   the EasyTier peer, the run's Codeberg release (works across hosts *and*
-#   runs), then the Forgejo artifact API.
+#   the EasyTier peer, then the Forgejo Actions artifact API.
 ci_download_artifact() {
 	local name="$1"
 	local dest="$2"
@@ -384,31 +223,6 @@ ci_download_artifact() {
 	done
 	rm -f "$manifest"
 
-	# Codeberg: the path that works across hosts and across runs. The artifact
-	# was uploaded as one zip named after the artifact, so this is a single
-	# anonymous download and unzip -- and the archive keeps the directory layout
-	# the peer transfer cannot.
-	if ci_artifact_remote_enabled; then
-		local tag url zip
-		tag="$(ci_artifact_remote_tag "$run_id")"
-		url="$(cb_asset_url "$tag" "${name}.zip" "$(cb_artifact_repo)")"
-		zip="$(mktemp)"
-		if curl -fL --retry 3 --retry-all-errors --retry-delay 2 \
-			--connect-timeout 10 --max-time 1800 --progress-bar \
-			-o "$zip" "$url" 2>/dev/null; then
-			mkdir -p "$dest"
-			# python3 -m zipfile is the counterpart of ci_artifact_zip_dir:
-			# ddk-min has no `unzip` either.
-			if python3 -m zipfile -e "$zip" "$dest" 2>/dev/null; then
-				rm -f "$zip"
-				echo "artifact ${name} downloaded from release (${tag}/${name}.zip)"
-				return 0
-			fi
-			echo "artifact ${name}: ${zip} is not a readable archive" >&2
-		fi
-		rm -f "$zip"
-	fi
-
 	local token="${TOKEN:-${GITHUB_TOKEN:-}}"
 	[ -n "$token" ] || {
 		echo "artifact ${name}: missing GITHUB_TOKEN for API download" >&2
@@ -445,9 +259,8 @@ ci_download_artifact() {
 }
 
 # ci_download_all_artifacts DEST [RUN_ID]
-#   One directory per artifact. The names come from ci_artifact_names, so they are
-#   visible across hosts and across runs even though nothing is uploaded to
-#   Forgejo any more.
+#   One directory per artifact. The names come from ci_artifact_names, so
+#   artifacts uploaded to Forgejo Actions by another runner are visible too.
 ci_download_all_artifacts() {
 	local dest="$1"
 	local run_id="${2:-${GITHUB_RUN_ID:-0}}"
@@ -467,37 +280,28 @@ ci_download_all_artifacts() {
 }
 
 # ci_summary_artifacts NAME...
-#   Job Summary: one row per artifact with its download URL. The artifact lives
-#   on this run's release as `<name>.zip`, so a link resolves as soon as the
-#   producer published it; nothing is copied back to the Actions artifact API.
+#   Job Summary: one row per artifact that links at the artifact's page in this
+#   run's Actions output (`/actions/runs/<run>/artifacts/<name>`), where the
+#   producer's upload-artifact step put it.
 ci_summary_artifacts() {
 	local summary="${FORGEJO_STEP_SUMMARY:-${GITHUB_STEP_SUMMARY:-}}"
 	[ -n "$summary" ] || return 0
-	local base="" name dir size
-	if ci_artifact_remote_enabled; then
-		base="$(cb_web)/$(cb_artifact_repo)/releases/download/$(ci_artifact_remote_tag)"
-	fi
+	local site="${FORGEJO_PUBLIC_URL:-${CI_REMOTE:-https://git.nya.shirkneko.top:20003}}"
+	local run="${site}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_NUMBER:-${GITHUB_RUN_ID}}"
+	local name dir size
 	{
 		echo "## 构建产物"
 		echo
-		if [ -n "$base" ]; then
-			echo "| Artifact | 大小 | 下载 |"
-			echo "| --- | --- | --- |"
-			for name in "$@"; do
-				dir="${CI_ARTIFACT_ROOT}/${name}"
-				size="?"
-				[ -d "$dir" ] && size="$(du -sh "$dir" 2>/dev/null | cut -f1)"
-				echo "| \`${name}\` | ${size:-?} | [下载](${base}/${name}.zip) |"
-			done
-		else
-			echo "| Artifact |"
-			echo "| --- |"
-			for name in "$@"; do
-				echo "| \`${name}\` |"
-			done
-			echo
-			echo "> 本次运行的产物只归档在 \`/ci\` 上（没有发布 token）。"
-		fi
+		echo "| Artifact | 大小 | 下载 |"
+		echo "| --- | --- | --- |"
+		for name in "$@"; do
+			dir="${CI_ARTIFACT_ROOT}/${name}"
+			size="?"
+			[ -d "$dir" ] && size="$(du -sh "$dir" 2>/dev/null | cut -f1)"
+			echo "| \`${name}\` | ${size:-?} | [下载](${run}/artifacts/${name}) |"
+		done
+		echo
+		echo "[运行详情](${run})"
 	} >> "$summary"
 }
 

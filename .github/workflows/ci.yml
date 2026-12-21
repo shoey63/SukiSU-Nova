@@ -181,7 +181,8 @@ jobs:
       expected_hash: ${{ needs.generate-key.outputs.expected_hash || '' }}
       version_code: ${{ needs.determine-version.outputs.version_code }}
       release_build: false
-    # ddk-lkm archives its .ko files on the release host, so the token has to reach it.
+    # ddk-lkm uploads its .ko files as Actions artifacts, so the consumer jobs can
+    # download them from another runner.
     secrets: inherit
 
   build-ksuinit:
