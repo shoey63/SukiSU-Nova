@@ -57,10 +57,23 @@ class ThemeStoreAccessTest {
             provider.resolve(server.url,"");clock.addAndGet(800);provider.resolve(server.url,"");assertEquals(2,calls.get())
         }
     }
-    @Test fun revokedRefreshRequiresExplicitReauthorization() {
+    @Test fun anonymousRevokedCredentialIsReplacedAutomatically() {
+        val clock=AtomicLong(1000);val calls=AtomicInteger()
+        Server { route,_,auth ->
+            val call=calls.incrementAndGet();assertNull(auth)
+            when(call){1->{assertEquals("/client/access",route);200 to encoded(credential(clock.get()))}
+                2->{assertEquals("/client/refresh",route);401 to "{}"}
+                else->{assertEquals("/client/access",route);200 to encoded(credential(clock.get(),2))}}
+        }.use { server ->
+            val provider=ThemeStoreAccessRepository(Memory(),{null},now={clock.get()});provider.resolve(server.url,"");clock.addAndGet(800)
+            assertEquals(credential(1800,2).accessToken,provider.resolve(server.url,""))
+            assertEquals(3,calls.get())
+        }
+    }
+    @Test fun accountRevokedRefreshRequiresExplicitReauthorization() {
         val clock=AtomicLong(1000);val calls=AtomicInteger();val memory=Memory()
         Server { _,_,_ -> if(calls.incrementAndGet()==1)200 to encoded(credential(clock.get())) else 401 to "{}" }.use { server ->
-            val provider=ThemeStoreAccessRepository(memory,{null},now={clock.get()});provider.resolve(server.url,"");clock.addAndGet(800)
+            val provider=ThemeStoreAccessRepository(memory,{"owner" to "account-secret"},now={clock.get()});provider.resolve(server.url,"");clock.addAndGet(800)
             repeat(2){try{provider.resolve(server.url,"");fail("revoked credential accepted")}catch(_:ThemeStoreUnauthorizedException){}}
             assertEquals(2,calls.get());provider.reset(server.url);assertTrue(memory.rows.isEmpty())
         }

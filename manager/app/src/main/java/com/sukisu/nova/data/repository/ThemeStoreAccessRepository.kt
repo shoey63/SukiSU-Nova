@@ -102,7 +102,14 @@ class ThemeStoreAccessRepository internal constructor(
             valid(imported,at);save(id,imported);saved=imported
         }
         if(saved?.owner!=owner) saved=null
-        if(saved?.revoked==true) throw ThemeStoreUnauthorizedException()
+        if(saved?.revoked==true) {
+            if(owner.isEmpty() && configured.isBlank()) {
+                // An anonymous credential dropped by the store (for example, recycled
+                // when the guest pool is full) is simply replaced by a fresh one.
+                if(!storage.put(id,null)) throw IOException("Cannot reset device credential")
+                latest.remove(base);saved=null
+            } else throw ThemeStoreUnauthorizedException()
+        }
         if(saved!=null && saved.refreshAfter>at+15 && saved.expiresAt>at) {
             latest[base]=saved.accessToken;return@synchronized saved.accessToken
         }
@@ -115,6 +122,11 @@ class ThemeStoreAccessRepository internal constructor(
         if(!rotating && identity!=null) request.header("Authorization","Bearer "+identity.second)
         client.newCall(request.build()).execute().use { response ->
             if(response.code==401 || response.code==403) {
+                if(rotating && owner.isEmpty() && configured.isBlank()) {
+                    if(!storage.put(id,null)) throw IOException("Cannot reset device credential")
+                    latest.remove(base)
+                    return@synchronized resolve(base,configured)
+                }
                 saved?.let { save(id,it.copy(revoked=true)) };latest.remove(base);throw ThemeStoreUnauthorizedException()
             }
             if(!response.isSuccessful) throw IOException("Device access HTTP "+response.code)
