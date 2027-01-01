@@ -2,17 +2,6 @@
 /* Both built-in and LKM modes use the same KernelPatch kernel-only bridge.
  * The public extension ioctl and ksu_kpm_cmd layout are unchanged.
  */
-#include <linux/errno.h>
-#include <linux/mm.h>
-#include <linux/slab.h>
-#include <linux/string.h>
-#include <linux/uaccess.h>
-#include <linux/kernel.h>
-#ifdef CONFIG_ARM64
-#include <asm/ptrace.h>
-#endif
-#include "infra/symbol_resolver.h"
-#include "kpm.h"
 #include "bridge.h"
 
 #define KPM_NAME_LEN 32
@@ -151,7 +140,8 @@ static int handle_kpm_commands(const struct ksu_kpm_cmd *cmd)
 }
 
 static int handle_kpm_control_out(const struct ksu_kpm_cmd *cmd)
-{    struct ksu_kpm_control_out_cmd ctl;
+{
+    struct ksu_kpm_control_out_cmd ctl;
     char *name, *args;
     long rc;
     size_t outlen;
@@ -319,7 +309,15 @@ int do_kpm(void __user *arg)
     int result;
     /* Called only through the manager_or_root-authorized extension ioctl. */
     if (copy_from_user(&cmd, arg, sizeof(cmd))) return -EFAULT;
-    if (!access_ok(u64_to_user_ptr(cmd.result_code), sizeof(result))) return -EFAULT;
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
+    if (!access_ok(VERIFY_WRITE, u64_to_user_ptr(cmd.result_code), sizeof(result)))
+        return -EFAULT;
+#else
+    if (!access_ok(u64_to_user_ptr(cmd.result_code), sizeof(result)))
+        return -EFAULT;
+#endif
+
     result = handle_kpm(&cmd);
     return copy_to_user(u64_to_user_ptr(cmd.result_code), &result, sizeof(result)) ? -EFAULT : 0;
 }
